@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=xdevviz
+Comment=Shows your tracked controllers and trackers while WayVR is open
+Exec=xdevviz
+Terminal=false
+NoDisplay=true
+Categories=Utility;
+X-XR-Plugin=true
+X-XR-Plugin-Exec=xdevviz
