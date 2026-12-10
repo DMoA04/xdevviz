@@ -34,7 +34,8 @@ It ships two binaries:
 * Linux with **Monado** as the active OpenXR runtime. xdevviz uses two
   Monado-specific extensions, `XR_MNDX_xdev_space` and `XR_EXTX_overlay`,
   so it won't work on other runtimes (SteamVR, WiVRn's client side, ...).
-* The Khronos OpenXR loader (`libopenxr_loader.so`) at build and run time.
+* The Khronos OpenXR loader (`libopenxr_loader.so`) at run time. Building
+  doesn't need it.
 * A Vulkan 1.1 capable GPU driver.
 * Rust 1.77 or newer.
 * Optional: WayVR (for the "show with WayVR" behaviour, via `wayvrctl`),

@@ -4,6 +4,7 @@
 
 pub mod devices;
 pub mod gfx;
+pub mod loader;
 pub mod math;
 pub mod models;
 pub mod overlay;

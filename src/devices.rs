@@ -14,10 +14,11 @@
 
 use std::time::{Duration, Instant};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use openxr as xr;
 
 use crate::gfx::BoxInstance;
+use crate::math;
 
 /// Farther than this from the head = lost, even if "tracked". Generous for
 /// feet and outstretched arms, far below the 8 m drift seen in the log.
@@ -181,14 +182,11 @@ const GIZMO_THICKNESS: f32 = 0.005;
 /// The device's frame in base space, scaled by `--scale`. Scaling the
 /// frame scales the body (box or model), the gizmo and its offsets together.
 pub fn device_frame(pose: xr::Posef, style: &Style) -> Mat4 {
-    let rotation = Quat::from_xyzw(
-        pose.orientation.x,
-        pose.orientation.y,
-        pose.orientation.z,
-        pose.orientation.w,
-    );
-    let position = Vec3::new(pose.position.x, pose.position.y, pose.position.z);
-    Mat4::from_scale_rotation_translation(Vec3::splat(style.scale), rotation, position)
+    Mat4::from_scale_rotation_translation(
+        Vec3::splat(style.scale),
+        math::quat(pose.orientation),
+        math::vec3(pose.position),
+    )
 }
 
 /// How a device drawn with a 3D model (`--models`) is tinted: an RGB

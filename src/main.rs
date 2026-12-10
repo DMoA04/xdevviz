@@ -146,7 +146,7 @@ fn main() -> Result<()> {
     signal_hook::flag::register(SIGUSR1, toggle.clone())?;
 
     // ---- Instance -----------------------------------------------------------
-    let entry = xr::Entry::linked();
+    let entry = xdevviz::loader::entry()?;
     let available = entry
         .enumerate_extensions()
         .context("enumerating OpenXR extensions (is Monado running? is the active runtime set?)")?;
