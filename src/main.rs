@@ -82,6 +82,11 @@ struct Args {
     /// (<DIR>/<name>/<name>.obj). Repeatable. Implies --models.
     #[arg(long, value_name = "DIR")]
     model_dir: Vec<PathBuf>,
+    /// The `wayvrctl` used to ask whether WayVR is open. By default xdevviz
+    /// tries `wayvrctl` on PATH, then ~/.cargo/bin and ~/.local/bin, since
+    /// launchers such as Envision may not have those on PATH.
+    #[arg(long, value_name = "PATH")]
+    wayvrctl: Option<PathBuf>,
 }
 
 impl Args {
@@ -116,6 +121,8 @@ struct Device {
     space: xr::Space,
     state: TrackState,
     look: Option<Look>,
+    /// Locating this device failed last frame (warned about once per streak).
+    locate_failed: bool,
 }
 
 fn main() -> Result<()> {
@@ -264,7 +271,8 @@ fn main() -> Result<()> {
     let mut last_summary_at = Instant::now();
     // Devices are drawn while WayVR's overlay is open (unless --always).
     // `fade` eases between 0 (hidden) and 1 (shown).
-    let wayvr = (!args.always && !args.self_test).then(WayVrWatcher::spawn);
+    let wayvr =
+        (!args.always && !args.self_test).then(|| WayVrWatcher::spawn(args.wayvrctl.clone()));
     let mut last_wayvr_state: Option<WayVrState> = None;
     let mut fade = if wayvr.is_some() { 0.0f32 } else { 1.0 };
     let mut last_frame = Instant::now();
@@ -350,7 +358,24 @@ fn main() -> Result<()> {
             let now = Instant::now();
             let mut drawn: Vec<(f32, Option<MeshDraw>, Vec<BoxInstance>)> = vec![];
             for d in &mut devices {
-                let loc = d.space.locate(&base, t)?;
+                let loc = match d.space.locate(&base, t) {
+                    Ok(loc) => {
+                        d.locate_failed = false;
+                        loc
+                    }
+                    // Monado is gone: end the loop and tear down as usual.
+                    Err(e) if is_runtime_gone(e) => return Err(e.into()),
+                    // Anything else only hides this device for this frame,
+                    // instead of quitting and hiding every device.
+                    Err(e) => {
+                        if !d.locate_failed {
+                            eprintln!("warning: locating '{}' failed ({e:?}); hiding it", d.label);
+                            d.locate_failed = true;
+                        }
+                        d.look = Some(Look::Hidden(Hidden::Invalid));
+                        continue;
+                    }
+                };
                 let pos = math::vec3(loc.pose.position);
                 let dist = head.map(|h| h.distance(pos));
                 let pos_valid = loc
@@ -549,16 +574,21 @@ fn main() -> Result<()> {
 /// stopped or crashed, so the session or instance can't be used anymore.
 fn runtime_gone(e: &anyhow::Error) -> bool {
     e.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<xr::sys::Result>(),
-            Some(
-                &xr::sys::Result::ERROR_INSTANCE_LOST
-                    | &xr::sys::Result::ERROR_SESSION_LOST
-                    | &xr::sys::Result::ERROR_RUNTIME_FAILURE
-                    | &xr::sys::Result::ERROR_RUNTIME_UNAVAILABLE
-            )
-        )
+        cause
+            .downcast_ref::<xr::sys::Result>()
+            .is_some_and(|&r| is_runtime_gone(r))
     })
+}
+
+/// The OpenXR results behind [`runtime_gone`].
+fn is_runtime_gone(r: xr::sys::Result) -> bool {
+    matches!(
+        r,
+        xr::sys::Result::ERROR_INSTANCE_LOST
+            | xr::sys::Result::ERROR_SESSION_LOST
+            | xr::sys::Result::ERROR_RUNTIME_FAILURE
+            | xr::sys::Result::ERROR_RUNTIME_UNAVAILABLE
+    )
 }
 
 /// `--models`: loads and uploads a model for every device that has one
@@ -643,6 +673,7 @@ fn enumerate_devices(
             space,
             state: TrackState::default(),
             look: None,
+            locate_failed: false,
         });
     }
     Ok(devices)

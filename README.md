@@ -69,6 +69,7 @@ xdevviz --models        # Knuckles as 3D models (see below)
 | Option | Effect |
 |---|---|
 | `--always` | Show devices all the time, not only while WayVR is open |
+| `--wayvrctl PATH` | The `wayvrctl` to ask whether WayVR is open. Default: PATH, then `~/.cargo/bin`, then `~/.local/bin` |
 | `--placement N` | Overlay z-order. WayVR uses 5; the default 6 draws above it, so devices are always visible |
 | `--no-controllers`, `--no-trackers` | Hide a device class |
 | `--only TEXT` / `--exclude TEXT` | Filter by name or serial (case insensitive, repeatable), e.g. `--exclude FOOT` |

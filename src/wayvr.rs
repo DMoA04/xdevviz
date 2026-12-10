@@ -19,9 +19,17 @@
 //! stdin over one IPC connection). Its output has no end-of-answer marker,
 //! so each poll sends `window-list --visible` followed by `input-state`,
 //! whose answer is one JSON line starting with `{` (an overlay name never
-//! does): the names before that line are the answer.
+//! does): the names before that line are the answer. Any lines left over
+//! from an earlier answer are dropped before each new request, so one stray
+//! line can't shift every later answer by one.
+//!
+//! Which `wayvrctl`: `--wayvrctl PATH` if given, else `wayvrctl` on PATH, else
+//! the usual install spots (~/.cargo/bin, ~/.local/bin). Launchers such as
+//! Envision often start us with a PATH that has neither, and without this
+//! fallback xdevviz would silently stay hidden forever.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
@@ -60,7 +68,12 @@ pub struct WayVrWatcher {
 }
 
 impl WayVrWatcher {
-    pub fn spawn() -> Self {
+    /// `wayvrctl`: the binary to run, or `None` to look in the usual places.
+    pub fn spawn(wayvrctl: Option<PathBuf>) -> Self {
+        let candidates = match wayvrctl {
+            Some(path) => vec![path],
+            None => default_candidates(),
+        };
         let state = Arc::new(AtomicU8::new(encode(WayVrState::Unknown)));
         let shared = state.clone();
         // Detached: it lives as long as the process.
@@ -70,7 +83,7 @@ impl WayVrWatcher {
                 // Each session lasts until wayvrctl exits (e.g. WayVR
                 // restarted) or stops answering. Then reconnect, slowly, so a
                 // missing WayVR doesn't mean a process spawn every poll.
-                run_session(&shared);
+                run_session(&shared, &candidates);
                 shared.store(encode(WayVrState::Unknown), Ordering::Relaxed);
                 std::thread::sleep(RETRY_INTERVAL);
             })
@@ -95,15 +108,30 @@ fn encode(s: WayVrState) -> u8 {
     }
 }
 
-/// One `wayvrctl batch` process, polled until it fails.
-fn run_session(state: &AtomicU8) {
-    let Ok(mut child) = Command::new("wayvrctl")
-        .arg("batch")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null()) // it logs "Authenticated..." there
-        .spawn()
-    else {
+/// `wayvrctl` on PATH first, then ~/.cargo/bin (where `cargo install` puts
+/// it) and ~/.local/bin.
+fn default_candidates() -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from("wayvrctl")];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        paths.push(home.join(".cargo/bin/wayvrctl"));
+        paths.push(home.join(".local/bin/wayvrctl"));
+    }
+    paths
+}
+
+/// One `wayvrctl batch` process (the first candidate that starts), polled
+/// until it fails.
+fn run_session(state: &AtomicU8, candidates: &[PathBuf]) {
+    let Some(mut child) = candidates.iter().find_map(|bin| {
+        Command::new(bin)
+            .arg("batch")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()) // it logs "Authenticated..." there
+            .spawn()
+            .ok()
+    }) else {
         return; // not installed
     };
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -125,6 +153,8 @@ fn run_session(state: &AtomicU8) {
     });
 
     'poll: loop {
+        // Drop anything left from the last answer so this one starts clean.
+        while rx.try_recv().is_ok() {}
         if stdin
             .write_all(b"window-list --visible\ninput-state\n")
             .and_then(|_| stdin.flush())
