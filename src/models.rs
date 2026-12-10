@@ -1,4 +1,4 @@
-//! Optional 3D device models (milestone 5, `--models`): bring your own.
+//! Optional 3D device models (`--models`): bring your own.
 //!
 //! No model files ship with xdevviz. SteamVR's render models are Valve's
 //! assets, so they can't go into this MIT/Apache repo; instead they are read
@@ -106,10 +106,9 @@ pub fn search_roots(extra: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("STEAMVR_PATH") {
         steamvr.push(PathBuf::from(p));
     }
-    if let Some(d) = &data_home {
-        steamvr.push(d.join("Steam/steamapps/common/SteamVR"));
-    }
+    // Steam installs under ~/.local/share/Steam whatever XDG_DATA_HOME says.
     if let Some(h) = &home {
+        steamvr.push(h.join(".local/share/Steam/steamapps/common/SteamVR"));
         steamvr.push(h.join(".steam/steam/steamapps/common/SteamVR"));
     }
     for s in steamvr {

@@ -15,9 +15,10 @@ name = "xdevviz-probe"
 path = "src/bin/probe.rs"
 
 [dependencies]
-# Same crate and version line as WayVR. "linked" links libopenxr_loader.so at
-# build time (Arch package: `openxr`), exactly like WayVR does.
-openxr = { version = "0.21.1", features = ["linked"] }
+# Same crate and version line as WayVR. The loader is opened at run time
+# (the crate's default "loaded" feature, see src/loader.rs), so building
+# doesn't need it installed.
+openxr = "0.21.1"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"

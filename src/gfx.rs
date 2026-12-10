@@ -8,8 +8,8 @@
 //! `xrCreateVulkanDeviceKHR` wrap the normal Vulkan calls and do exactly that.
 //!
 //! Structure follows the `openxr` crate's `examples/vulkan.rs` (MIT OR
-//! Apache-2.0): multiview, one render pass. Since milestone 5 there is also a
-//! depth buffer and a textured mesh pipeline for `--models`.
+//! Apache-2.0): multiview, one render pass, plus a depth buffer and a
+//! textured mesh pipeline for `--models`.
 
 use std::io::Cursor;
 
@@ -106,6 +106,19 @@ impl Gpu {
                 bail!("GPU has no graphics queue");
             };
             let queue_family = queue_family as u32;
+
+            // Multiview is core in 1.1 but still optional: ask before relying
+            // on it, so a GPU without it gets a clear error, not a failed
+            // vkCreateDevice.
+            let mut supported = vk::PhysicalDeviceMultiviewFeatures::default();
+            instance.get_physical_device_features2(
+                physical_device,
+                &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut supported),
+            );
+            if supported.multiview != vk::TRUE {
+                instance.destroy_instance(None);
+                bail!("the GPU OpenXR picked doesn't support Vulkan multiview");
+            }
 
             let mut multiview = vk::PhysicalDeviceMultiviewFeatures {
                 multiview: vk::TRUE,
@@ -376,6 +389,17 @@ struct MeshPush {
     tint: [f32; 4],
     params: [f32; 4],
 }
+
+// The shaders read these with fixed strides and offsets (std430 storage
+// buffer, push constants, vertex attributes), so a Rust-side change that
+// moves them must fail the build, not draw garbage.
+const _: () = {
+    use std::mem::size_of;
+    assert!(size_of::<BoxInstance>() == 96);
+    assert!(size_of::<SceneHeader>() == 128);
+    assert!(size_of::<MeshPush>() == 96);
+    assert!(size_of::<Vertex>() == 32);
+};
 
 struct GpuMesh {
     vertex_buffer: vk::Buffer,
@@ -760,8 +784,8 @@ impl Renderer {
     /// Records and submits one frame into swapchain image `image_index`, as
     /// seen through the two eyes' `view_proj`: opaque `meshes`, then `boxes`,
     /// then see-through `meshes` (pass both lists back to front; see
-    /// [`Renderer`] for why see-through models come last). Boxes beyond
-    /// [`MAX_INSTANCES`] are dropped. The caller must have waited on the
+    /// [`Renderer`] for why see-through models come last). Beyond
+    /// [`MAX_INSTANCES`] boxes, the farthest (first) ones are dropped. The caller must have waited on the
     /// swapchain image.
     pub fn render(
         &mut self,
@@ -773,7 +797,9 @@ impl Renderer {
     ) -> Result<()> {
         let d = &self.device;
         let slot = &self.slots[self.frame];
-        let count = boxes.len().min(MAX_INSTANCES);
+        // Boxes come back to front, so keeping the tail keeps the nearest.
+        let boxes = &boxes[boxes.len().saturating_sub(MAX_INSTANCES)..];
+        let count = boxes.len();
         // SAFETY: the fence guarantees the GPU is done with this slot's
         // command buffer and scene buffer before we overwrite them.
         unsafe {
@@ -1316,6 +1342,20 @@ unsafe fn create_pipeline(
     }
 }
 
+/// The first memory type allowed by `type_bits` that has all of `want`.
+fn find_memory_type(
+    mem_props: &vk::PhysicalDeviceMemoryProperties,
+    type_bits: u32,
+    want: vk::MemoryPropertyFlags,
+) -> Option<u32> {
+    (0..mem_props.memory_type_count).find(|&i| {
+        type_bits & (1 << i) != 0
+            && mem_props.memory_types[i as usize]
+                .property_flags
+                .contains(want)
+    })
+}
+
 /// Allocates memory of a type that fits `reqs` and has `want`.
 unsafe fn allocate(
     device: &ash::Device,
@@ -1323,13 +1363,7 @@ unsafe fn allocate(
     reqs: vk::MemoryRequirements,
     want: vk::MemoryPropertyFlags,
 ) -> Result<vk::DeviceMemory> {
-    let type_index = (0..mem_props.memory_type_count)
-        .find(|&i| {
-            reqs.memory_type_bits & (1 << i) != 0
-                && mem_props.memory_types[i as usize]
-                    .property_flags
-                    .contains(want)
-        })
+    let type_index = find_memory_type(mem_props, reqs.memory_type_bits, want)
         .with_context(|| format!("no {want:?} memory type"))?;
     unsafe {
         Ok(device.allocate_memory(
@@ -1357,12 +1391,7 @@ unsafe fn host_buffer(
         )?;
         let reqs = device.get_buffer_memory_requirements(buffer);
         let want = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let Some(type_index) = (0..mem_props.memory_type_count).find(|&i| {
-            reqs.memory_type_bits & (1 << i) != 0
-                && mem_props.memory_types[i as usize]
-                    .property_flags
-                    .contains(want)
-        }) else {
+        let Some(type_index) = find_memory_type(mem_props, reqs.memory_type_bits, want) else {
             device.destroy_buffer(buffer, None);
             bail!("no host-visible memory type for a {size}-byte buffer");
         };
@@ -1402,12 +1431,8 @@ impl Renderer {
             let reqs = d.get_buffer_memory_requirements(buffer);
             let want =
                 vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-            let Some(type_index) = (0..self.mem_props.memory_type_count).find(|&i| {
-                reqs.memory_type_bits & (1 << i) != 0
-                    && self.mem_props.memory_types[i as usize]
-                        .property_flags
-                        .contains(want)
-            }) else {
+            let Some(type_index) = find_memory_type(&self.mem_props, reqs.memory_type_bits, want)
+            else {
                 d.destroy_buffer(buffer, None);
                 bail!("no host-visible memory type for the readback buffer");
             };

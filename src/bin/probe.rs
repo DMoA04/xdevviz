@@ -63,6 +63,9 @@ struct Probe {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if !(args.hz.is_finite() && args.hz > 0.0) {
+        bail!("--hz must be a positive number, got {}", args.hz);
+    }
 
     // Ctrl-C / SIGTERM / SIGHUP set `quit`; a second one exits immediately.
     let quit = Arc::new(AtomicBool::new(false));
@@ -72,7 +75,7 @@ fn main() -> Result<()> {
     }
 
     // ---- Instance -----------------------------------------------------------
-    let entry = xr::Entry::linked();
+    let entry = xdevviz::loader::entry()?;
     let available = entry
         .enumerate_extensions()
         .context("enumerating OpenXR extensions (is Monado running? is the active runtime set?)")?;

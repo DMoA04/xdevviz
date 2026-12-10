@@ -85,6 +85,21 @@ struct CreateXDevSpaceInfoMNDX {
     offset: sys::Posef,
 }
 
+// These structs are written by hand from Monado's header, so check the C
+// layout at compile time: a wrong field order or type would fail the build
+// here instead of corrupting memory at run time.
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<GetXDevInfoMNDX>() == 24);
+    assert!(size_of::<XDevPropertiesMNDX>() == 536);
+    assert!(offset_of!(XDevPropertiesMNDX, name) == 16);
+    assert!(offset_of!(XDevPropertiesMNDX, serial) == 272);
+    assert!(offset_of!(XDevPropertiesMNDX, can_create_space) == 528);
+    assert!(size_of::<CreateXDevSpaceInfoMNDX>() == 64);
+    assert!(offset_of!(CreateXDevSpaceInfoMNDX, offset) == 32);
+};
+
 type PfnCreateXDevList = unsafe extern "system" fn(
     sys::Session,
     *const CreateXDevListInfoMNDX,

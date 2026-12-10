@@ -1,0 +1,18 @@
+# Builds and tests on every push and pull request. The OpenXR loader is
+# opened at run time and the shaders ship as SPIR-V, so no OpenXR, Vulkan or
+# shader packages are needed to build here.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+      - run: cargo test --locked

@@ -1,13 +1,13 @@
 //! "What XrTime is it right now?"
 //!
 //! A normal OpenXR app gets its timestamps from `xrWaitFrame`
-//! (`predictedDisplayTime`). The milestone-1 probe is headless and has no frame
-//! loop, so it asks the runtime to convert the current CLOCK_MONOTONIC time
+//! (`predictedDisplayTime`). The probe (`xdevviz-probe`) is headless and has no
+//! frame loop, so it asks the runtime to convert the current CLOCK_MONOTONIC time
 //! into an XrTime via XR_KHR_convert_timespec_time. Monado's internal clock is
 //! CLOCK_MONOTONIC, so this is a cheap, exact conversion.
 //!
-//! The overlay (milestone 2+) will use the predicted display time instead,
-//! which is what you want for rendering: poses extrapolated to the moment
+//! The overlay uses the predicted display time instead, which is what you
+//! want for rendering: poses extrapolated to the moment
 //! photons hit your eyes.
 
 use anyhow::{anyhow, bail, Result};
