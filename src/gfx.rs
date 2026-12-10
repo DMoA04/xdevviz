@@ -402,8 +402,9 @@ struct PipelineDesc<'a> {
     color_write: vk::ColorComponentFlags,
 }
 
-/// Draws the scene: textured device models (`--models`) first, then the
-/// instanced boxes (device bodies and gizmo axes) in one draw call.
+/// Draws the scene: opaque textured device models (`--models`) first, then
+/// the instanced boxes (device bodies and gizmo axes) in one draw call, then
+/// see-through models.
 ///
 /// Depth: models are concave (the Knuckles' strap ring wraps around the
 /// hand), so sorting whole objects isn't enough, and they get a real depth
@@ -413,6 +414,12 @@ struct PipelineDesc<'a> {
 /// clean shell instead of showing its own inside faces. Boxes test against
 /// that depth but don't write it; they stay sorted back to front on the CPU
 /// for blending among themselves.
+///
+/// See-through models are drawn *after* the boxes. Their prepass writes
+/// depth too, and boxes drawn later would fail the depth test behind them,
+/// so a box behind a ghosted controller would vanish instead of showing
+/// through. The trade-off: a box *in front of* a see-through model is drawn
+/// first, so the ghost blends faintly over it.
 pub struct Renderer {
     device: ash::Device,
     queue: vk::Queue,
@@ -751,8 +758,9 @@ impl Renderer {
     }
 
     /// Records and submits one frame into swapchain image `image_index`, as
-    /// seen through the two eyes' `view_proj`: first `meshes` (pass them back
-    /// to front), then `boxes` (also back to front). Boxes beyond
+    /// seen through the two eyes' `view_proj`: opaque `meshes`, then `boxes`,
+    /// then see-through `meshes` (pass both lists back to front; see
+    /// [`Renderer`] for why see-through models come last). Boxes beyond
     /// [`MAX_INSTANCES`] are dropped. The caller must have waited on the
     /// swapchain image.
     pub fn render(
@@ -769,8 +777,10 @@ impl Renderer {
         // SAFETY: the fence guarantees the GPU is done with this slot's
         // command buffer and scene buffer before we overwrite them.
         unsafe {
+            // The fence is reset only right before the submit that signals it
+            // again (below). If recording fails in between, it stays
+            // signaled, so nothing ever waits on work that was never submitted.
             d.wait_for_fences(&[slot.fence], true, u64::MAX)?;
-            d.reset_fences(&[slot.fence])?;
 
             let header = SceneHeader {
                 view_proj: [view_proj[0].to_cols_array(), view_proj[1].to_cols_array()],
@@ -833,9 +843,10 @@ impl Renderer {
                 );
                 d.cmd_set_scissor(cmd, 0, &[area]);
             }
-            for draw in meshes {
+            // One model: depth prepass, then the color pass.
+            let draw_mesh = |draw: &MeshDraw| {
                 let Some(m) = self.meshes.get(draw.mesh.0) else {
-                    continue;
+                    return;
                 };
                 let push = MeshPush {
                     model: draw.model.to_cols_array(),
@@ -869,6 +880,10 @@ impl Renderer {
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     d.cmd_draw_indexed(cmd, m.index_count, 1, 0, 0, 0);
                 }
+            };
+            let opaque = |m: &&MeshDraw| m.tint[3] >= 1.0;
+            for draw in meshes.iter().filter(opaque) {
+                draw_mesh(draw);
             }
             if count > 0 {
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
@@ -883,8 +898,13 @@ impl Renderer {
                 // 36 vertices = one box; one instance per box.
                 d.cmd_draw(cmd, 36, count as u32, 0, 0);
             }
+            // See-through models last, so their depth can't hide the boxes.
+            for draw in meshes.iter().filter(|m| !opaque(m)) {
+                draw_mesh(draw);
+            }
             d.cmd_end_render_pass(cmd);
             d.end_command_buffer(cmd)?;
+            d.reset_fences(&[slot.fence])?;
             d.queue_submit(
                 self.queue,
                 &[vk::SubmitInfo::default().command_buffers(&[cmd])],
@@ -1502,8 +1522,9 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         // SAFETY: wait for in-flight frames, then destroy in reverse order.
         unsafe {
-            let fences: Vec<_> = self.slots.iter().map(|s| s.fence).collect();
-            let _ = self.device.wait_for_fences(&fences, true, u64::MAX);
+            // Wait for submitted work only. Waiting on the frame fences
+            // instead could hang forever on a fence whose submit failed.
+            let _ = self.device.device_wait_idle();
             for m in self.meshes.drain(..) {
                 self.device.destroy_buffer(m.vertex_buffer, None);
                 self.device.free_memory(m.vertex_memory, None);
